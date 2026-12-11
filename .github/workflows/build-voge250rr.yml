@@ -21,14 +21,15 @@ jobs:
           ref: 1005cf8e7ec7d97dbc98d856527bcc1116379a09
           path: build
 
-      - name: Set up Java and Android SDK
+      - name: Set up Java
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@v3
-      - name: Install Android 37 platform
-        run: sdkmanager 'platforms;android-37' 'build-tools;37.0.0'
+      - name: Install Android 37 platform with the preinstalled SDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager 'platforms;android-37' 'build-tools;37.0.0'
 
       - name: Give the dedicated app an independent package name
         working-directory: build
@@ -38,16 +39,262 @@ jobs:
           sed -i 's#<string name="app_name">CarWithin</string>#<string name="app_name">CarWithin 250RR</string>#' android/app/src/main/res/values/strings.xml
           grep -n 'applicationId\|versionName' android/app/build.gradle.kts
 
+      - name: Apply 250RR protocol and frame-pump hardening
+        working-directory: build
+        shell: bash
+        run: |
+          python3 <<'PY'
+          from pathlib import Path
+
+          root = Path('android/app/src/main/java/com/example/carwithin')
+
+          def replace_required(path, old, new):
+              text = path.read_text()
+              count = text.count(old)
+              if count != 1:
+                  raise RuntimeError(f'{path}: expected one match, got {count}: {old[:100]!r}')
+              path.write_text(text.replace(old, new))
+
+          session = root / 'PxcSession.kt'
+          replace_required(session,
+              '    private val frameRequested = AtomicBoolean(false)\n    private val frameLock = Object()\n',
+              '    private val frameRequests = PxcFrameRequestQueue()\n    private val emptyReplies = AtomicInteger(0)\n')
+          replace_required(session,
+              '                    freshIdrResetRequested.set(true)\n',
+              '                    frameRequests.reset()\n                    freshIdrResetRequested.set(true)\n')
+          replace_required(session,
+              '''                PxcProtocol.AUX_DATA_NEXT -> {
+                    synchronized(frameLock) {
+                        frameRequested.set(true)
+                        frameLock.notifyAll()
+                    }
+                }
+''',
+              '''                PxcProtocol.AUX_DATA_NEXT -> frameRequests.onRequest()
+''')
+          start = session.read_text().index('    /** Non-consuming peek: true while an aux 114 frame request waits to be served. */')
+          end = session.read_text().index('    fun isMediaReady(): Boolean', start)
+          replacement = '''    /** Non-consuming peek: true while at least one aux 114 request waits. */
+    fun hasFrameRequest(): Boolean = frameRequests.hasPending()
+
+    fun consumeFrameRequest(timeoutMs: Long): Boolean = frameRequests.consume(timeoutMs)
+
+    /** A pull without a fresh access unit receives a zero-length H.264 response. */
+    fun sendEmpty() {
+        val socket = videoSocket.get() ?: throw IOException("PXC video socket not connected")
+        synchronized(socket) {
+            val out = socket.getOutputStream()
+            out.write(ByteArray(4))
+            out.flush()
+        }
+        val n = emptyReplies.incrementAndGet()
+        if (n <= 5 || n % 60 == 0) logger.log("INFO", "PXC_VIDEO_TX", "emptyReply#$n bytes=0")
+    }
+
+    fun sendAnnexB(accessUnit: ByteArray) {
+        val socket = videoSocket.get() ?: throw IOException("PXC video socket not connected")
+        if (accessUnit.size < 5) throw IOException("Annex B access unit too small")
+        if (!(accessUnit[0] == 0.toByte() && accessUnit[1] == 0.toByte() && accessUnit[2] == 0.toByte() && accessUnit[3] == 1.toByte())) {
+            throw IOException("PXC expects Annex B start code")
+        }
+        val bb = ByteBuffer.allocate(4 + accessUnit.size).order(ByteOrder.LITTLE_ENDIAN)
+        bb.putInt(accessUnit.size)
+        bb.put(accessUnit)
+        val bytes = bb.array()
+        synchronized(socket) {
+            val out = socket.getOutputStream()
+            out.write(bytes)
+            out.flush()
+        }
+        val n = framesSent.incrementAndGet()
+        lastFrameAt.set(System.currentTimeMillis())
+        if (n <= 5 || n % 60 == 0) {
+            logger.log("INFO", "PXC_VIDEO_TX", "frame#$n bytes=${accessUnit.size}")
+        }
+    }
+
+'''
+          text = session.read_text()
+          session.write_text(text[:start] + replacement + text[end:])
+          replace_required(session,
+              '        ready.countDown()\n        synchronized(frameLock) { frameLock.notifyAll() }\n',
+              '        ready.countDown()\n        frameRequests.close()\n')
+          replace_required(session,
+              '.put("package", context.packageName)',
+              '.put("package", "net.easyconn.carman.neutral")')
+          replace_required(session,
+              'JSONObject().put("phoneType", "Android").put("packageName", context.packageName)',
+              'JSONObject().put("phoneType", "Android").put("packageName", "net.easyconn.carman.neutral")')
+
+          protocol = root / 'PxcProtocol.kt'
+          replace_required(protocol,
+              '        val encoder = if (encoderRaw == 0) 2 else encoderRaw\n',
+              '        // The 250RR firmware requires encoder=2 even when its request omits it.\n        val encoder = 2\n')
+          replace_required(protocol,
+              '        val height = if (rawH % 2 == 0) rawH else rawH + 1\n',
+              '        val height = rawH and 1.inv()\n')
+
+          mirror = root / 'MirrorSession.java'
+          replace_required(mirror,
+              '            byte[] pxcLatestFrame=null;\n            byte[] pxcLastSent=null;\n',
+              '            byte[] pxcLatestFrame=null;\n')
+          replace_required(mirror,
+              '                    pxcLatestFrame=null; pxcLastSent=null;\n',
+              '                    pxcLatestFrame=null;\n')
+          replace_required(mirror,
+              '''                // 仪表每个 114 拉帧请求都立即应答：有新的就发新的，没有就重复上一帧。
+                if(pxc!=null && !waitingFreshIdr && (pxcLatestFrame!=null||pxcLastSent!=null) && pxc.awaitFrameRequest(0)) {
+                    byte[] toSend=pxcLatestFrame!=null?pxcLatestFrame:pxcLastSent;
+                    boolean repeated=toSend==pxcLastSent;
+                    pxc.sendAvc(toSend);
+                    pxcLastSent=toSend;
+                    pxcLatestFrame=null;
+                    packets[0]++; bytes[0]+=toSend.length;
+                    if(pxcPump!=null) {
+                        String pumpLine=pxcPump.onServe(toSend.length,repeated,SystemClock.elapsedRealtime());
+                        if(pumpLine!=null) listener.log(pumpLine);
+                    }
+                }
+''',
+              '''                // 每次 114 都回应；无新帧写零长度，绝不重发旧 P 帧。
+                if(pxc!=null && pxc.awaitFrameRequest(0)) {
+                    byte[] toSend=waitingFreshIdr?null:pxcLatestFrame;
+                    int responseBytes=toSend==null?0:toSend.length;
+                    if(toSend==null) pxc.sendEmpty(); else pxc.sendAvc(toSend);
+                    pxcLatestFrame=null;
+                    packets[0]++; bytes[0]+=responseBytes;
+                    if(pxcPump!=null) {
+                        String pumpLine=pxcPump.onServe(responseBytes,false,SystemClock.elapsedRealtime());
+                        if(pumpLine!=null) listener.log(pumpLine);
+                    }
+                }
+''')
+
+          (root / 'PxcFrameRequestQueue.kt').write_text('''package com.example.carwithin
+
+import java.io.IOException
+
+/** Counts every dashboard pull; a boolean would merge bursts and desynchronise TCP replies. */
+internal class PxcFrameRequestQueue(private val limit: Int = 64) {
+    private val monitor = Object()
+    @Volatile private var pending = 0
+    @Volatile private var running = true
+
+    fun hasPending(): Boolean = pending > 0
+    fun pendingCount(): Int = pending
+
+    fun onRequest() {
+        synchronized(monitor) {
+            if (!running) return
+            if (pending >= limit) throw IOException("PXC 拉帧积压达到 $limit，结束旧会话以等待关键帧恢复")
+            pending++
+            monitor.notifyAll()
+        }
+    }
+
+    fun consume(timeoutMs: Long): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(0)
+        synchronized(monitor) {
+            while (running) {
+                if (pending > 0) {
+                    pending--
+                    return true
+                }
+                val waitMs = deadline - System.currentTimeMillis()
+                if (waitMs <= 0) return false
+                try {
+                    monitor.wait(waitMs)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return false
+                }
+            }
+            return false
+        }
+    }
+
+    fun reset() {
+        synchronized(monitor) { pending = 0 }
+    }
+
+    fun close() {
+        running = false
+        synchronized(monitor) {
+            pending = 0
+            monitor.notifyAll()
+        }
+    }
+}
+''')
+
+          test = Path('android/app/src/test/java/com/example/carwithin/Voge250rrHardeningTest.kt')
+          test.write_text('''package com.example.carwithin
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+class Voge250rrHardeningTest {
+    @Test
+    fun everyPullIsCountedAndBacklogIsBounded() {
+        val queue = PxcFrameRequestQueue()
+        repeat(64) { queue.onRequest() }
+        assertEquals(64, queue.pendingCount())
+        try {
+            queue.onRequest()
+            throw AssertionError("65th unserved pull must fail")
+        } catch (_: IOException) {}
+        repeat(64) { assertTrue(queue.consume(0)) }
+        assertFalse(queue.consume(0))
+        assertEquals(0, queue.pendingCount())
+    }
+
+    @Test
+    fun mediaRestartDropsOldPullsAndCloseWakesConsumers() {
+        val queue = PxcFrameRequestQueue()
+        repeat(7) { queue.onRequest() }
+        queue.reset()
+        assertFalse(queue.consume(0))
+        queue.onRequest()
+        queue.close()
+        assertFalse(queue.consume(1000))
+        assertEquals(0, queue.pendingCount())
+    }
+
+    @Test
+    fun captureReplyUsesEncoderTwoAndFloorsBothDimensions() {
+        val body = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN)
+            .putShort(801).putShort(481).putInt(30).putInt(5).array()
+        val config = PxcProtocol.parseCaptureConfig(body)
+        assertEquals(800, config.width)
+        assertEquals(480, config.height)
+        assertEquals(2, config.encoder)
+        val ack = PxcProtocol.buildCaptureAck(config)
+        assertEquals(9, ack.size)
+        val decoded = ByteBuffer.wrap(ack).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(2, decoded.int)
+        assertEquals(800, decoded.short.toInt())
+        assertEquals(480, decoded.short.toInt())
+    }
+}
+''')
+          PY
+
       - name: Run protocol tests and build signed debug APK
         working-directory: build/android
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon testDebugUnitTest assembleDebug
 
-      - name: Stage APK
+      - name: Stage APK and reproducibility notes
         run: |
           cp build/android/app/build/outputs/apk/debug/app-debug.apk CarWithin-VOGE250RR-2022.apk
           sha256sum CarWithin-VOGE250RR-2022.apk | tee CarWithin-VOGE250RR-2022.apk.sha256
+          cp build/android/app/build/reports/tests/testDebugUnitTest/index.html CarWithin-VOGE250RR-tests.html
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
@@ -56,14 +303,15 @@ jobs:
           path: |
             CarWithin-VOGE250RR-2022.apk
             CarWithin-VOGE250RR-2022.apk.sha256
+            CarWithin-VOGE250RR-2022-tests.html
 
       - name: Publish installable release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="voge250rr-2022-build-${{ github.run_number }}"
-          gh release create "$tag" CarWithin-VOGE250RR-2022.apk CarWithin-VOGE250RR-2022.apk.sha256 \
+          gh release create "$tag" CarWithin-VOGE250RR-2022.apk CarWithin-VOGE250RR-2022.apk.sha256 CarWithin-VOGE250RR-2022-tests.html \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "VOGE 250RR Android build ${{ github.run_number }}" \
-            --notes "Standalone package com.xmz28.carwithin.voge250rr. Based on the real-vehicle-tested Android VOGE 250RR implementation in xmz28/CarWithin PR #143. Experimental for the 2022 VOGE 250RR; only the local CarLife/Car+ video is forwarded, not the full phone screen. Requires on-bike validation."
+            --notes "Standalone package com.xmz28.carwithin.voge250rr. Based on the real-vehicle-tested Android VOGE 250RR implementation in xmz28/CarWithin PR #143, with bounded pull counting and empty replies instead of repeated stale P-frames. Experimental for the 2022 VOGE 250RR; only local CarLife/Car+ video is forwarded, not the full phone screen. Requires on-bike validation."
