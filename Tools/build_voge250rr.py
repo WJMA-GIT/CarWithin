@@ -12,27 +12,15 @@ def replace_required(path, old, new):
 
 
 session = root / 'PxcSession.kt'
-replace_required(
-    session,
-    '    private val frameRequested = AtomicBoolean(false)\n    private val frameLock = Object()\n',
-    '    private val frameRequests = PxcFrameRequestQueue()\n    private val emptyReplies = AtomicInteger(0)\n',
-)
-replace_required(
-    session,
-    '                    freshIdrResetRequested.set(true)\n',
-    '                    frameRequests.reset()\n                    freshIdrResetRequested.set(true)\n',
-)
-replace_required(
-    session,
-    '''                PxcProtocol.AUX_DATA_NEXT -> {
+replace_required(session, '    private val frameRequested = AtomicBoolean(false)\n    private val frameLock = Object()\n', '    private val frameRequests = PxcFrameRequestQueue()\n    private val emptyReplies = AtomicInteger(0)\n')
+replace_required(session, '                    freshIdrResetRequested.set(true)\n', '                    frameRequests.reset()\n                    freshIdrResetRequested.set(true)\n')
+replace_required(session, '''                PxcProtocol.AUX_DATA_NEXT -> {
                     synchronized(frameLock) {
                         frameRequested.set(true)
                         frameLock.notifyAll()
                     }
                 }
-''',
-    '                PxcProtocol.AUX_DATA_NEXT -> frameRequests.onRequest()\n',
-)
+''', '                PxcProtocol.AUX_DATA_NEXT -> frameRequests.onRequest()\n')
 text = session.read_text()
 start = text.index('    /** Non-consuming peek: true while an aux 114 frame request waits to be served. */')
 end = text.index('    fun isMediaReady(): Boolean', start)
@@ -77,53 +65,22 @@ replacement = '''    /** Non-consuming peek: true while at least one aux 114 req
 
 '''
 session.write_text(text[:start] + replacement + text[end:])
-replace_required(
-    session,
-    '        ready.countDown()\n        synchronized(frameLock) { frameLock.notifyAll() }\n',
-    '        ready.countDown()\n        frameRequests.close()\n',
-)
-replace_required(
-    session,
-    '.put("package", context.packageName)',
-    '.put("package", "net.easyconn.carman.neutral")',
-)
-replace_required(
-    session,
-    'JSONObject().put("phoneType", "Android").put("packageName", context.packageName)',
-    'JSONObject().put("phoneType", "Android").put("packageName", "net.easyconn.carman.neutral")',
-)
+replace_required(session, '        ready.countDown()\n        synchronized(frameLock) { frameLock.notifyAll() }\n', '        ready.countDown()\n        frameRequests.close()\n')
+replace_required(session, '.put("package", context.packageName)', '.put("package", "net.easyconn.carman.neutral")')
+replace_required(session, 'JSONObject().put("phoneType", "Android").put("packageName", context.packageName)', 'JSONObject().put("phoneType", "Android").put("packageName", "net.easyconn.carman.neutral")')
 
 protocol = root / 'PxcProtocol.kt'
-replace_required(
-    protocol,
-    '        val encoder = if (encoderRaw == 0) 2 else encoderRaw\n',
-    '        // The 250RR firmware requires encoder=2 even when its request omits it.\n        val encoder = 2\n',
-)
-replace_required(
-    protocol,
-    '        val height = if (rawH % 2 == 0) rawH else rawH + 1\n',
-    '        val height = rawH and 1.inv()\n',
-)
+replace_required(protocol, '        val encoder = if (encoderRaw == 0) 2 else encoderRaw\n', '        // The 250RR firmware requires encoder=2 even when its request omits it.\n        val encoder = 2\n')
+replace_required(protocol, '        val height = if (rawH % 2 == 0) rawH else rawH + 1\n', '        val height = rawH and 1.inv()\n')
+
+profile = root / 'StreamProfile.java'
+replace_required(profile, '    public static StreamProfile voge250rr(){return new StreamProfile(1280,720,30,4500000,0,Scale.CROP,Codec.H264,80,Transport.PXC);}\n', '    public static StreamProfile voge250rr(){return new StreamProfile(800,480,30,4500000,0,Scale.FIT,Codec.H264,80,Transport.PXC);}\n')
 
 mirror = root / 'MirrorSession.java'
-replace_required(
-    mirror,
-    '            byte[] pxcLatestFrame=null;\n            byte[] pxcLastSent=null;\n',
-    '            byte[] pxcLatestFrame=null;\n',
-)
-replace_required(
-    mirror,
-    '                    pxcLatestFrame=null; pxcLastSent=null;\n',
-    '                    pxcLatestFrame=null;\n',
-)
-replace_required(
-    mirror,
-    '                if(thinker!=null) thinker.checkHealth();\n',
-    '                if(thinker!=null) thinker.checkHealth();\n                if(pxc!=null) pxc.checkHealth();\n',
-)
-replace_required(
-    mirror,
-    '''                // 仪表每个 114 拉帧请求都立即应答：有新的就发新的，没有就重复上一帧。
+replace_required(mirror, '            byte[] pxcLatestFrame=null;\n            byte[] pxcLastSent=null;\n', '            byte[] pxcLatestFrame=null;\n')
+replace_required(mirror, '                    pxcLatestFrame=null; pxcLastSent=null;\n', '                    pxcLatestFrame=null;\n')
+replace_required(mirror, '                if(thinker!=null) thinker.checkHealth();\n', '                if(thinker!=null) thinker.checkHealth();\n                if(pxc!=null) pxc.checkHealth();\n')
+replace_required(mirror, '''                // 仪表每个 114 拉帧请求都立即应答：有新的就发新的，没有就重复上一帧。
                 if(pxc!=null && !waitingFreshIdr && (pxcLatestFrame!=null||pxcLastSent!=null) && pxc.awaitFrameRequest(0)) {
                     byte[] toSend=pxcLatestFrame!=null?pxcLatestFrame:pxcLastSent;
                     boolean repeated=toSend==pxcLastSent;
@@ -136,8 +93,7 @@ replace_required(
                         if(pumpLine!=null) listener.log(pumpLine);
                     }
                 }
-''',
-    '''                // 每次 114 都回应；无新帧写零长度，绝不重发旧 P 帧。
+''', '''                // 每次 114 都回应；无新帧写零长度，绝不重发旧 P 帧。
                 if(pxc!=null && pxc.awaitFrameRequest(0)) {
                     byte[] toSend=waitingFreshIdr?null:pxcLatestFrame;
                     int responseBytes=toSend==null?0:toSend.length;
@@ -149,8 +105,7 @@ replace_required(
                         if(pumpLine!=null) listener.log(pumpLine);
                     }
                 }
-''',
-)
+''')
 
 (root / 'PxcFrameRequestQueue.kt').write_text('''package com.example.carwithin
 

@@ -32,12 +32,10 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Install Android 37 platform with the preinstalled SDK
+      - name: Show hosted Android SDK
         run: |
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          test -x "$SDKMANAGER"
-          yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" 'platforms;android-37' 'build-tools;37.0.0'
+          printf 'ANDROID_HOME=%s\n' "$ANDROID_HOME"
+          ls "$ANDROID_HOME/platforms" || true
 
       - name: Give the dedicated app an independent package name
         working-directory: build
@@ -52,15 +50,28 @@ jobs:
 
       - name: Run protocol tests and build signed debug APK
         working-directory: build/android
+        shell: bash
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon testDebugUnitTest assembleDebug
+          set -o pipefail
+          ./gradlew --no-daemon testDebugUnitTest assembleDebug 2>&1 | tee "$GITHUB_WORKSPACE/carwithin-build.log"
+
+      - name: Publish failure diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          {
+            echo '### Build failure tail'
+            echo '```text'
+            tail -80 carwithin-build.log 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Stage APK and test report
         run: |
           cp build/android/app/build/outputs/apk/debug/app-debug.apk CarWithin-VOGE250RR-2022.apk
           sha256sum CarWithin-VOGE250RR-2022.apk | tee CarWithin-VOGE250RR-2022.apk.sha256
-          cp build/android/app/build/reports/tests/testDebugUnitTest/index.html CarWithin-VOGE250RR-tests.html
+          cp build/android/app/build/reports/tests/testDebugUnitTest/index.html CarWithin-VOGE250RR-2022-tests.html
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
