@@ -1,0 +1,69 @@
+name: Build VOGE 250RR app
+
+on:
+  push:
+    branches:
+      - android-voge-250rr-2022
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out real-vehicle VOGE 250RR implementation
+        uses: actions/checkout@v4
+        with:
+          repository: flymess/CarWithin
+          ref: 1005cf81eb5d15ced7c451d08fd4a8a8b18bfed8
+          path: build
+
+      - name: Set up Java and Android SDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android 37 platform
+        run: sdkmanager 'platforms;android-37' 'build-tools;37.0.0'
+
+      - name: Give the dedicated app an independent package name
+        working-directory: build
+        run: |
+          sed -i 's/applicationId = "com.xmz28.carwithin"/applicationId = "com.xmz28.carwithin.voge250rr"/' android/app/build.gradle.kts
+          sed -i 's/versionName = "1.1.0"/versionName = "1.1.0-voge250rr"/' android/app/build.gradle.kts
+          sed -i 's#<string name="app_name">CarWithin</string>#<string name="app_name">CarWithin 250RR</string>#' android/app/src/main/res/values/strings.xml
+          grep -n 'applicationId\|versionName' android/app/build.gradle.kts
+
+      - name: Run protocol tests and build signed debug APK
+        working-directory: build/android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon testDebugUnitTest assembleDebug
+
+      - name: Stage APK
+        run: |
+          cp build/android/app/build/outputs/apk/debug/app-debug.apk CarWithin-VOGE250RR-2022.apk
+          sha256sum CarWithin-VOGE250RR-2022.apk | tee CarWithin-VOGE250RR-2022.apk.sha256
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CarWithin-VOGE250RR-2022
+          path: |
+            CarWithin-VOGE250RR-2022.apk
+            CarWithin-VOGE250RR-2022.apk.sha256
+
+      - name: Publish installable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="voge250rr-2022-build-${{ github.run_number }}"
+          gh release create "$tag" CarWithin-VOGE250RR-2022.apk CarWithin-VOGE250RR-2022.apk.sha256 \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "VOGE 250RR Android build ${{ github.run_number }}" \
+            --notes "Standalone package com.xmz28.carwithin.voge250rr. Based on the real-vehicle-tested Android VOGE 250RR implementation in xmz28/CarWithin PR #143. Experimental for the 2022 VOGE 250RR; only the local CarLife/Car+ video is forwarded, not the full phone screen. Requires on-bike validation."
