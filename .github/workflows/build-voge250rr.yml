@@ -46,7 +46,10 @@ jobs:
           grep -n 'applicationId\|versionName' android/app/build.gradle.kts
 
       - name: Apply 250RR protocol and frame-pump hardening
-        run: python3 ci/Tools/build_voge250rr.py
+        run: |
+          python3 ci/Tools/build_voge250rr.py
+          sed -i 's#    fun sendAvc(annexB: ByteArray) = session.sendAnnexB(annexB)#    fun sendEmpty() = session.sendEmpty()\n\n    fun sendAvc(annexB: ByteArray) = session.sendAnnexB(annexB)#' build/android/app/src/main/java/com/example/carwithin/PxcServer.kt
+          grep -n 'sendEmpty\|sendAvc' build/android/app/src/main/java/com/example/carwithin/PxcServer.kt
 
       - name: Run protocol tests and build signed debug APK
         working-directory: build/android
