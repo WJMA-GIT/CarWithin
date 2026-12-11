@@ -18,7 +18,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: flymess/CarWithin
-          ref: 1005cf81eb5d15ced7c451d08fd4a8a8b18bfed8
+          ref: 1005cf8e7ec7d97dbc98d856527bcc1116379a09
           path: build
 
       - name: Set up Java and Android SDK
