@@ -26,23 +26,12 @@ jobs:
           ref: 1005cf8e7ec7d97dbc98d856527bcc1116379a09
           path: build
 
-      - name: Set up Java
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Show hosted Android SDK
-        run: |
-          printf 'ANDROID_HOME=%s\n' "$ANDROID_HOME"
-          ls "$ANDROID_HOME/platforms" || true
-
       - name: Give the dedicated app an independent package name
         working-directory: build
         run: |
-          sed -i 's/applicationId = "com.xmz28.carwithin"/applicationId = "com.xmz28.carwithin.voge250rr"/' android/app/build.gradle.kts
-          sed -i 's/versionName = "1.1.0"/versionName = "1.1.0-voge250rr"/' android/app/build.gradle.kts
-          sed -i 's#<string name="app_name">CarWithin</string>#<string name="app_name">CarWithin 250RR</string>#' android/app/src/main/res/values/strings.xml
+          sed -i 's/applicationId = "com.xmz28.carwithin"/applicationId = "com.xmz28.carwithin.voge250rr.smooth"/' android/app/build.gradle.kts
+          sed -i 's/versionName = "1.1.0"/versionName = "1.1.0-voge250rr-smooth"/' android/app/build.gradle.kts
+          sed -i 's#<string name="app_name">CarWithin</string>#<string name="app_name">CarWithin 250RR Smooth</string>#' android/app/src/main/res/values/strings.xml
           grep -n 'applicationId\|versionName' android/app/build.gradle.kts
 
       - name: Apply 250RR protocol and frame-pump hardening
@@ -94,5 +83,5 @@ jobs:
           gh release create "$tag" CarWithin-VOGE250RR-2022.apk CarWithin-VOGE250RR-2022.apk.sha256 CarWithin-VOGE250RR-2022-tests.html \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "VOGE 250RR Android build ${{ github.run_number }}" \
-            --notes "Standalone package com.xmz28.carwithin.voge250rr. Based on the real-vehicle-tested Android VOGE 250RR implementation in xmz28/CarWithin PR #143. Normal PXC pulls repeat the previous access unit while waiting for a fresh source frame to avoid empty video replies being interpreted as a stalled stream. Frame-rate ceiling remains source/firmware dependent; experimental for the 2022 VOGE 250RR and requires on-bike validation. Forwards local CarLife/Car+ video only, not the full phone screen."
+            --title "VOGE 250RR Android build ${{ github.run_number }}"
+            --notes "Standalone package com.xmz28.carwithin.voge250rr.smooth. Based on the real-vehicle-tested Android VOGE 250RR implementation in xmz28/CarWithin PR #143. Normal PXC pulls repeat the previous access unit while waiting for a fresh source frame to avoid empty video replies being interpreted as a stalled stream. Frame-rate ceiling remains source/firmware dependent; experimental for the 2022 VOGE 250RR and requires on-bike validation. Forwards local CarLife/Car+ video only, not the full phone screen."
