@@ -31,6 +31,7 @@ jobs:
           sed -i 's/versionName = "1.1.0"/versionName = "1.1.0-voge250rr-tuned"/' build/android/app/build.gradle.kts
           sed -i 's#<string name="app_name">CarWithin</string>#<string name="app_name">250RR 调优</string>#' build/android/app/src/main/res/values/strings.xml
           python3 ci/Tools/build_voge250rr.py
+          sed -i '/count.*==1 else None/d' ci/Tools/build_voge250rr_smooth.py
           python3 ci/Tools/build_voge250rr_smooth.py
           sed -i 's#    fun sendAvc(annexB: ByteArray) = session.sendAnnexB(annexB)#    fun sendEmpty() = session.sendEmpty()\n\n    fun sendAvc(annexB: ByteArray) = session.sendAnnexB(annexB)#' build/android/app/src/main/java/com/example/carwithin/PxcServer.kt
       - name: Test and build
@@ -60,4 +61,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "voge250rr-2022-build-${{ github.run_number }}" CarWithin-VOGE250RR-2022.apk CarWithin-VOGE250RR-2022.apk.sha256 CarWithin-VOGE250RR-2022-tests.html --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "250RR tuning build ${{ github.run_number }}" --notes "Experimental tuning app, separate package com.xmz28.carwithin.voge250rr.smooth. Presets 30fps/5Mbps, 30fps/8Mbps, up to negotiated 60fps/8Mbps; compatibility preset default. Bounded H264 FIFO, consistent negotiated pacing, cancellable PXC reconnection and distinct source/encode/unique-transmit/repeat statistics. PR143 compatibility repeat behavior retained, not counted as unique FPS. CarLife-only, never whole-screen mirroring. No claim of physical 60Hz support or on-bike stability; needs vehicle verification."
+          gh release create "voge250rr-2022-build-${{ github.run_number}}" CarWithin-VOGE250RR-2022.apk CarWithin-VOGE250RR-2022.apk.sha256 CarWithin-VOGE250RR-2022-tests.html --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "250RR tuning build ${{ github.run_number }}" --notes "Experimental tuning app, separate package com.xmz28.carwithin.voge250rr.smooth. Presets 30fps/5Mbps, 30fps/8Mbps, up to negotiated 60fps/8Mbps; compatibility preset default. Bounded H264 FIFO, consistent negotiated pacing, cancellable PXC reconnection and distinct source/encode/unique-transmit/repeat statistics. PR143 compatibility repeat behavior retained, not counted as unique FPS. CarLife-only, never whole-screen mirroring. No claim of physical 60Hz support or on-bike stability; needs vehicle verification."
