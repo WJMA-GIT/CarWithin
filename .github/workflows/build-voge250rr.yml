@@ -1,87 +1,63 @@
 name: Build VOGE 250RR app
-
 on:
   push:
-    branches:
-      - android-voge-250rr-2022
+    branches: [android-voge-250rr-2022]
   workflow_dispatch:
-
 permissions:
   contents: write
-
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 40
     steps:
-      - name: Check out build recipe
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           path: ci
-
-      - name: Check out real-vehicle VOGE 250RR implementation
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           repository: flymess/CarWithin
           ref: 1005cf8e7ec7d97dbc98d856527bcc1116379a09
           path: build
-
-      - name: Give the dedicated app an independent package name
-        working-directory: build
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Apply standalone tuning patches
+        shell: bash
         run: |
-          sed -i 's/applicationId = "com.xmz28.carwithin"/applicationId = "com.xmz28.carwithin.voge250rr.smooth"/' android/app/build.gradle.kts
-          sed -i 's/versionName = "1.1.0"/versionName = "1.1.0-voge250rr-smooth"/' android/app/build.gradle.kts
-          sed -i 's#<string name="app_name">CarWithin</string>#<string name="app_name">CarWithin 250RR Smooth</string>#' android/app/src/main/res/values/strings.xml
-          grep -n 'applicationId\|versionName' android/app/build.gradle.kts
-
-      - name: Apply 250RR protocol and frame-pump hardening
-        run: |
+          set -euo pipefail
+          sed -i 's/applicationId = "com.xmz28.carwithin"/applicationId = "com.xmz28.carwithin.voge250rr.smooth"/' build/android/app/build.gradle.kts
+          sed -i 's/versionCode = 7/versionCode = 15/' build/android/app/build.gradle.kts
+          sed -i 's/versionName = "1.1.0"/versionName = "1.1.0-voge250rr-tuned"/' build/android/app/build.gradle.kts
+          sed -i 's#<string name="app_name">CarWithin</string>#<string name="app_name">250RR 调优</string>#' build/android/app/src/main/res/values/strings.xml
           python3 ci/Tools/build_voge250rr.py
           python3 ci/Tools/build_voge250rr_smooth.py
           sed -i 's#    fun sendAvc(annexB: ByteArray) = session.sendAnnexB(annexB)#    fun sendEmpty() = session.sendEmpty()\n\n    fun sendAvc(annexB: ByteArray) = session.sendAnnexB(annexB)#' build/android/app/src/main/java/com/example/carwithin/PxcServer.kt
-          grep -n 'sendEmpty\|sendAvc' build/android/app/src/main/java/com/example/carwithin/PxcServer.kt
-
-      - name: Run protocol tests and build signed debug APK
+      - name: Test and build
         working-directory: build/android
         shell: bash
         run: |
           chmod +x gradlew
           set -o pipefail
           ./gradlew --no-daemon testDebugUnitTest assembleDebug 2>&1 | tee "$GITHUB_WORKSPACE/carwithin-build.log"
-
-      - name: Publish failure diagnostics
+      - name: Diagnostics
         if: failure()
-        shell: bash
         run: |
-          {
-            echo '### Build failure tail'
-            echo '```text'
-            tail -80 carwithin-build.log 2>/dev/null || true
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Stage APK and test report
+          tail -100 carwithin-build.log >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Stage
         run: |
           cp build/android/app/build/outputs/apk/debug/app-debug.apk CarWithin-VOGE250RR-2022.apk
-          sha256sum CarWithin-VOGE250RR-2022.apk | tee CarWithin-VOGE250RR-2022.apk.sha256
+          sha256sum CarWithin-VOGE250RR-2022.apk > CarWithin-VOGE250RR-2022.apk.sha256
           cp build/android/app/build/reports/tests/testDebugUnitTest/index.html CarWithin-VOGE250RR-2022-tests.html
-
-      - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: CarWithin-VOGE250RR-2022
+          name: VOGE250RR-tuned
           path: |
             CarWithin-VOGE250RR-2022.apk
             CarWithin-VOGE250RR-2022.apk.sha256
             CarWithin-VOGE250RR-2022-tests.html
-
-      - name: Publish installable release
+      - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="voge250rr-2022-build-${{ github.run_number }}"
-          gh release create "$tag" CarWithin-VOGE250RR-2022.apk CarWithin-VOGE250RR-2022.apk.sha256 CarWithin-VOGE250RR-2022-tests.html \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "VOGE 250RR Android build ${{ github.run_number }}"
-            --notes "Standalone package com.xmz28.carwithin.voge250rr.smooth. Based on the real-vehicle-tested Android VOGE 250RR implementation in xmz28/CarWithin PR #143. Normal PXC pulls repeat the previous access unit while waiting for a fresh source frame to avoid empty video replies being interpreted as a stalled stream. Frame-rate ceiling remains source/firmware dependent; experimental for the 2022 VOGE 250RR and requires on-bike validation. Forwards local CarLife/Car+ video only, not the full phone screen."
+          gh release create "voge250rr-2022-build-${{ github.run_number }}" CarWithin-VOGE250RR-2022.apk CarWithin-VOGE250RR-2022.apk.sha256 CarWithin-VOGE250RR-2022-tests.html --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "250RR tuning build ${{ github.run_number }}" --notes "Experimental tuning app, separate package com.xmz28.carwithin.voge250rr.smooth. Presets 30fps/5Mbps, 30fps/8Mbps, up to negotiated 60fps/8Mbps; compatibility preset default. Bounded H264 FIFO, consistent negotiated pacing, cancellable PXC reconnection and distinct source/encode/unique-transmit/repeat statistics. PR143 compatibility repeat behavior retained, not counted as unique FPS. CarLife-only, never whole-screen mirroring. No claim of physical 60Hz support or on-bike stability; needs vehicle verification."
