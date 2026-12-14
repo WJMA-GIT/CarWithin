@@ -1,0 +1,22 @@
+from pathlib import Path
+import runpy
+
+p = Path('ci/Tools/build_voge250rr_smooth.py')
+s = p.read_text()
+old = "patch(mirror, '                    pxcLatestFrame=null;\\n', '                    pxcFrames.clear(); pxcLastSent=null;\\n')"
+new = "patch(mirror, '                    pxcLatestFrame=null;\\n                    waitingFreshIdr=true;', '                    pxcFrames.clear(); pxcLastSent=null;\\n                    waitingFreshIdr=true;')"
+assert s.count(old) == 1
+s = s.replace(old, new)
+s = '\n'.join(line for line in s.split('\n') if '==1 else None' not in line)
+s = s.replace("patch(service,'    private fun record(message: String) {','    private fun record(message: String) {", "patch(service,'    internal fun record(message: String) {','    internal fun record(message: String) {")
+s = s.replace('private var pxcGeneration = 0L\\n    private var ninebotRecoveryAttempts', 'private var pxcGeneration = 0L\\n    private var pxcRecoveryAttempts = 0\\n    private var ninebotRecoveryAttempts')
+s = s.replace('1000L shl ninebotRecoveryAttempts.coerceAtMost(5)', '1000L shl pxcRecoveryAttempts.coerceAtMost(5)')
+s = s.replace('ninebotRecoveryAttempts = (ninebotRecoveryAttempts + 1).coerceAtMost(5)', 'pxcRecoveryAttempts = (pxcRecoveryAttempts + 1).coerceAtMost(5)')
+s = s.replace('"com.xmz28.carwithin.voge250rr.smooth"', '"com.xmz28.carwithin.voge250rr.tuning"')
+# Execute a corrected copy; retain every cardinality assertion.
+p = p.with_name('build_voge250rr_smooth_checked.py')
+p.write_text(s)
+runpy.run_path(str(p), run_name='__main__')
+root = Path('build/android/app/src/main/java/com/example/carwithin')
+assert 'pxcLatestFrame' not in (root/'MirrorSession.java').read_text()
+assert 'PxcTuneLog.add(this, message)' in (root/'ProjectionService.kt').read_text()

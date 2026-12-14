@@ -26,13 +26,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sed -i 's/applicationId = "com.xmz28.carwithin"/applicationId = "com.xmz28.carwithin.voge250rr.smooth"/' build/android/app/build.gradle.kts
-          sed -i 's/versionCode = 7/versionCode = 15/' build/android/app/build.gradle.kts
+          exec > >(tee "$GITHUB_WORKSPACE/carwithin-patch.log") 2>&1
+          sed -i 's/applicationId = "com.xmz28.carwithin"/applicationId = "com.xmz28.carwithin.voge250rr.tuning"/' build/android/app/build.gradle.kts
+          sed -i 's/versionCode = 7/versionCode = 16/' build/android/app/build.gradle.kts
           sed -i 's/versionName = "1.1.0"/versionName = "1.1.0-voge250rr-tuned"/' build/android/app/build.gradle.kts
           sed -i 's#<string name="app_name">CarWithin</string>#<string name="app_name">250RR 调优</string>#' build/android/app/src/main/res/values/strings.xml
           python3 ci/Tools/build_voge250rr.py
-          sed -i '/count.*==1 else None/d' ci/Tools/build_voge250rr_smooth.py
-          python3 ci/Tools/build_voge250rr_smooth.py
+          python3 ci/Tools/prepare_voge_tuning.py
           sed -i 's#    fun sendAvc(annexB: ByteArray) = session.sendAnnexB(annexB)#    fun sendEmpty() = session.sendEmpty()\n\n    fun sendAvc(annexB: ByteArray) = session.sendAnnexB(annexB)#' build/android/app/src/main/java/com/example/carwithin/PxcServer.kt
       - name: Test and build
         working-directory: build/android
@@ -43,8 +43,12 @@ jobs:
           ./gradlew --no-daemon testDebugUnitTest assembleDebug 2>&1 | tee "$GITHUB_WORKSPACE/carwithin-build.log"
       - name: Diagnostics
         if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          tail -100 carwithin-build.log >> "$GITHUB_STEP_SUMMARY" || true
+          { tail -100 carwithin-patch.log || true; tail -100 carwithin-build.log || true; } > diagnostic.txt
+          cat diagnostic.txt >> "$GITHUB_STEP_SUMMARY"
+          gh release create "voge250rr-diagnostic-${{ github.run_number }}" diagnostic.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Build diagnostics ${{ github.run_number }}" --notes "Build failed; no APK from this run. Aggregate compiler and patch diagnostics only."
       - name: Stage
         run: |
           cp build/android/app/build/outputs/apk/debug/app-debug.apk CarWithin-VOGE250RR-2022.apk
@@ -61,4 +65,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "voge250rr-2022-build-${{ github.run_number}}" CarWithin-VOGE250RR-2022.apk CarWithin-VOGE250RR-2022.apk.sha256 CarWithin-VOGE250RR-2022-tests.html --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "250RR tuning build ${{ github.run_number }}" --notes "Experimental tuning app, separate package com.xmz28.carwithin.voge250rr.smooth. Presets 30fps/5Mbps, 30fps/8Mbps, up to negotiated 60fps/8Mbps; compatibility preset default. Bounded H264 FIFO, consistent negotiated pacing, cancellable PXC reconnection and distinct source/encode/unique-transmit/repeat statistics. PR143 compatibility repeat behavior retained, not counted as unique FPS. CarLife-only, never whole-screen mirroring. No claim of physical 60Hz support or on-bike stability; needs vehicle verification."
+          gh release create "voge250rr-2022-build-${{ github.run_number }}" CarWithin-VOGE250RR-2022.apk CarWithin-VOGE250RR-2022.apk.sha256 CarWithin-VOGE250RR-2022-tests.html --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "250RR tuning build ${{ github.run_number }}" --notes "Experimental tuning app, separate package com.xmz28.carwithin.voge250rr.tuning. Presets 30fps/5Mbps, 30fps/8Mbps, up to negotiated 60fps/8Mbps; compatibility preset default. Bounded H264 FIFO, negotiated pacing, cancellable PXC recovery and source/encode/unique-transmit/repeat statistics. No claim of physical 60Hz or on-bike stability. CarLife-only, no full-screen capture."
