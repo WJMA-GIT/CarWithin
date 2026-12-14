@@ -48,6 +48,7 @@ jobs:
       - name: Apply 250RR protocol and frame-pump hardening
         run: |
           python3 ci/Tools/build_voge250rr.py
+          python3 ci/Tools/build_voge250rr_smooth.py
           sed -i 's#    fun sendAvc(annexB: ByteArray) = session.sendAnnexB(annexB)#    fun sendEmpty() = session.sendEmpty()\n\n    fun sendAvc(annexB: ByteArray) = session.sendAnnexB(annexB)#' build/android/app/src/main/java/com/example/carwithin/PxcServer.kt
           grep -n 'sendEmpty\|sendAvc' build/android/app/src/main/java/com/example/carwithin/PxcServer.kt
 
@@ -94,4 +95,4 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "VOGE 250RR Android build ${{ github.run_number }}" \
-            --notes "Standalone package com.xmz28.carwithin.voge250rr. Based on the real-vehicle-tested Android VOGE 250RR implementation in xmz28/CarWithin PR #143, with bounded pull counting and empty replies instead of repeated stale P-frames. Experimental for the 2022 VOGE 250RR; only local CarLife/Car+ video is forwarded, not the full phone screen. Requires on-bike validation."
+            --notes "Standalone package com.xmz28.carwithin.voge250rr. Based on the real-vehicle-tested Android VOGE 250RR implementation in xmz28/CarWithin PR #143. Normal PXC pulls repeat the previous access unit while waiting for a fresh source frame to avoid empty video replies being interpreted as a stalled stream. Frame-rate ceiling remains source/firmware dependent; experimental for the 2022 VOGE 250RR and requires on-bike validation. Forwards local CarLife/Car+ video only, not the full phone screen."
